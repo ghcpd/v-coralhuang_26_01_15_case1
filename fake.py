@@ -1,8 +1,75 @@
 ﻿import random
 import warnings
-from typing import Any, Union
+from collections.abc import Iterable, Mapping
+from typing import Any, Optional, Union
 
 from utils import BrowserUserAgentData, load, str_types
+
+DEFAULT_BROWSERS: tuple[str, ...] = (
+    "chrome",
+    "edge",
+    "firefox",
+    "safari",
+)
+DEFAULT_OS: tuple[str, ...] = (
+    "windows",
+    "macos",
+    "linux",
+    "android",
+    "ios",
+)
+DEFAULT_PLATFORMS: tuple[str, ...] = (
+    "pc",
+    "mobile",
+    "tablet",
+)
+
+
+def _ensure_iterable(
+    value: Optional[Iterable[str]], *, name: str, allow_empty: bool = False
+) -> list[str]:
+    """
+    Normalize an optional iterable of strings into a fresh list.
+
+    Accepts None, str, or any Iterable[str]. Raises TypeError for invalid types,
+    and ValueError for empty or invalid contents when applicable.
+    """
+
+    if value is None:
+        items: list[Any] = []
+    elif isinstance(value, str_types):
+        items = [value]
+    elif isinstance(value, Mapping):
+        raise TypeError(f"{name} must be an iterable of strings")
+    elif isinstance(value, Iterable):
+        try:
+            items = list(value)
+        except TypeError as exc:  # pragma: no cover - defensive
+            raise TypeError(f"{name} must be an iterable of strings") from exc
+    else:
+        raise TypeError(f"{name} must be an iterable of strings")
+
+    if not items and not allow_empty:
+        raise ValueError(f"{name} cannot be empty")
+
+    if not all(isinstance(item, str_types) for item in items):
+        raise ValueError(f"{name} must contain only strings")
+
+    return list(items)
+
+
+def _ensure_float(value: Any, *, name: str) -> float:
+    """
+    Normalize numeric inputs to float.
+
+    Accepts int or float. Raises TypeError for invalid inputs.
+    """
+
+    if isinstance(value, (float, int)):
+        return float(value)
+
+    raise TypeError(f"{name} must be float or int")
+
 
 # Built-in settings
 class Settings:
@@ -23,68 +90,50 @@ logger = SimpleLogger()
 class FakeUserAgent:
     def __init__(  # noqa: PLR0913
         self,
-        browsers: Union[list[str], str] = ["chrome", "edge", "firefox", "safari"],
-        os: Union[list[str], str] = ["windows", "macos", "linux", "android", "ios"],
+        browsers: Optional[Iterable[str]] = None,
+        os: Optional[Iterable[str]] = None,
         min_version: float = 0.0,
         min_percentage: float = 0.0,
-        platforms: Union[list[str], str] = ["pc", "mobile", "tablet"],
+        platforms: Optional[Iterable[str]] = None,
         fallback: str = (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
             "AppleWebKit/537.36 (KHTML, like Gecko) "
             "Chrome/122.0.0.0 Safari/537.36 Edg/122.0.0.0"
         ),
-        safe_attrs: Union[tuple[str], list[str], set[str]] = tuple(),
+        safe_attrs: Optional[Iterable[str]] = None,
     ):
-        # Check inputs
-        assert isinstance(browsers, (list, str)), "browsers must be list or string"
-        if isinstance(browsers, str):
-            browsers = [browsers]
-        self.browsers = browsers
+        # Normalize and validate inputs
+        self.browsers: list[str] = _ensure_iterable(
+            DEFAULT_BROWSERS if browsers is None else browsers, name="browsers"
+        )
 
-        assert isinstance(os, (list, str)), "OS must be list or string"
-        if isinstance(os, str):
-            os = [os]
+        raw_os = _ensure_iterable(DEFAULT_OS if os is None else os, name="os")
         # OS replacement (windows -> [win10, win7])
         self.os: list[str] = []
-        for os_name in os:
+        for os_name in raw_os:
             if os_name in settings.OS_REPLACEMENTS:
                 self.os.extend(settings.OS_REPLACEMENTS[os_name])
             else:
                 self.os.append(os_name)
 
-        assert isinstance(
-            min_percentage, (float, int)
-        ), "Minimum usage percentage must be float or int"
-        if isinstance(min_percentage, int):
-            min_percentage = float(min_percentage)
-        self.min_percentage = min_percentage
+        self.min_percentage = _ensure_float(min_percentage, name="min_percentage")
 
-        assert isinstance(
-            min_version, (float, int)
-        ), "Minimum version must be float or int"
-        if isinstance(min_version, int):
-            min_version = float(min_version)
-        self.min_version = min_version
+        self.min_version = _ensure_float(min_version, name="min_version")
 
-        assert isinstance(platforms, (list, str)), "platforms must be list or string"
-        if isinstance(platforms, str):
-            platforms = [platforms]
-        self.platforms: list[str] = platforms
+        self.platforms: list[str] = _ensure_iterable(
+            DEFAULT_PLATFORMS if platforms is None else platforms, name="platforms"
+        )
 
-        assert isinstance(fallback, str), "fallback must be string"
+        if not isinstance(fallback, str_types):
+            raise TypeError("fallback must be string")
         self.fallback = fallback
 
-        assert isinstance(
-            safe_attrs, (list, set, tuple)
-        ), "safe_attrs must be list\\tuple\\set of strings or unicode"
-
-        if safe_attrs:
-            str_types_safe_attrs = [isinstance(attr, str_types) for attr in safe_attrs]
-
-            assert all(
-                str_types_safe_attrs
-            ), "safe_attrs must be list\\tuple\\set of strings or unicode"
-        self.safe_attrs: set[str] = set(safe_attrs)
+        safe_attrs_list = (
+            _ensure_iterable(safe_attrs, name="safe_attrs", allow_empty=True)
+            if safe_attrs is not None
+            else []
+        )
+        self.safe_attrs: set[str] = set(safe_attrs_list)
 
         # Next, load our local data file into memory (browsers.json)
         self.data_browsers = load()
@@ -92,7 +141,7 @@ class FakeUserAgent:
     # This method will return a filtered list of user agents.
     # The request parameter can be used to specify a browser.
     def _filter_useragents(
-        self, request: Union[str, None] = None
+        self, request: Optional[str] = None
     ) -> list[BrowserUserAgentData]:
         # filter based on browser, os, platform and version.
         filtered_useragents = list(
