@@ -1,8 +1,13 @@
 ﻿import random
 import warnings
-from typing import Any, Union
+from collections.abc import Iterable
+from typing import Any, Optional, Union
 
 from utils import BrowserUserAgentData, load, str_types
+
+_DEFAULT_BROWSERS = ("chrome", "edge", "firefox", "safari")
+_DEFAULT_OS = ("windows", "macos", "linux", "android", "ios")
+_DEFAULT_PLATFORMS = ("pc", "mobile", "tablet")
 
 # Built-in settings
 class Settings:
@@ -20,80 +25,97 @@ class SimpleLogger:
 logger = SimpleLogger()
 
 
+def _ensure_iterable(value, *, name: str) -> list[str]:
+    """Validate and materialize iterable input into a fresh list of strings."""
+
+    if value is None:
+        return []
+
+    if isinstance(value, str):
+        candidate = [value]
+    else:
+        if not isinstance(value, Iterable):
+            raise TypeError(f"{name} must be an iterable of strings or a string")
+        candidate = list(value)
+
+    if not candidate:
+        raise ValueError(f"{name} cannot be empty")
+
+    if not all(isinstance(item, str) for item in candidate):
+        raise ValueError(f"{name} must contain only strings")
+
+    return candidate
+
+
+def _ensure_float(value, *, name: str) -> float:
+    """Convert numeric inputs to float while validating type."""
+
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"{name} must be a float or int")
+
+    return float(value)
+
+
 class FakeUserAgent:
     def __init__(  # noqa: PLR0913
         self,
-        browsers: Union[list[str], str] = ["chrome", "edge", "firefox", "safari"],
-        os: Union[list[str], str] = ["windows", "macos", "linux", "android", "ios"],
+        browsers: Optional[Iterable[str]] = None,
+        os: Optional[Iterable[str]] = None,
         min_version: float = 0.0,
         min_percentage: float = 0.0,
-        platforms: Union[list[str], str] = ["pc", "mobile", "tablet"],
+        platforms: Optional[Iterable[str]] = None,
         fallback: str = (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
             "AppleWebKit/537.36 (KHTML, like Gecko) "
             "Chrome/122.0.0.0 Safari/537.36 Edg/122.0.0.0"
         ),
-        safe_attrs: Union[tuple[str], list[str], set[str]] = tuple(),
+        safe_attrs: Optional[Iterable[str]] = None,
     ):
-        # Check inputs
-        assert isinstance(browsers, (list, str)), "browsers must be list or string"
-        if isinstance(browsers, str):
-            browsers = [browsers]
-        self.browsers = browsers
+        browsers_list = _ensure_iterable(
+            browsers if browsers is not None else _DEFAULT_BROWSERS,
+            name="browsers",
+        )
+        self.browsers = browsers_list
 
-        assert isinstance(os, (list, str)), "OS must be list or string"
-        if isinstance(os, str):
-            os = [os]
+        os_list = _ensure_iterable(os if os is not None else _DEFAULT_OS, name="os")
         # OS replacement (windows -> [win10, win7])
         self.os: list[str] = []
-        for os_name in os:
+        for os_name in os_list:
             if os_name in settings.OS_REPLACEMENTS:
                 self.os.extend(settings.OS_REPLACEMENTS[os_name])
             else:
                 self.os.append(os_name)
 
-        assert isinstance(
-            min_percentage, (float, int)
-        ), "Minimum usage percentage must be float or int"
-        if isinstance(min_percentage, int):
-            min_percentage = float(min_percentage)
-        self.min_percentage = min_percentage
+        self.min_percentage = _ensure_float(min_percentage, name="min_percentage")
+        self.min_version = _ensure_float(min_version, name="min_version")
 
-        assert isinstance(
-            min_version, (float, int)
-        ), "Minimum version must be float or int"
-        if isinstance(min_version, int):
-            min_version = float(min_version)
-        self.min_version = min_version
+        platforms_list = _ensure_iterable(
+            platforms if platforms is not None else _DEFAULT_PLATFORMS,
+            name="platforms",
+        )
+        self.platforms: list[str] = platforms_list
 
-        assert isinstance(platforms, (list, str)), "platforms must be list or string"
-        if isinstance(platforms, str):
-            platforms = [platforms]
-        self.platforms: list[str] = platforms
-
-        assert isinstance(fallback, str), "fallback must be string"
+        if not isinstance(fallback, str):
+            raise TypeError("fallback must be string")
         self.fallback = fallback
 
-        assert isinstance(
-            safe_attrs, (list, set, tuple)
-        ), "safe_attrs must be list\\tuple\\set of strings or unicode"
+        safe_attrs_value = () if safe_attrs is None else safe_attrs
+        if not isinstance(safe_attrs_value, (list, set, tuple)):
+            raise TypeError("safe_attrs must be list\\tuple\\set of strings or unicode")
 
-        if safe_attrs:
-            str_types_safe_attrs = [isinstance(attr, str_types) for attr in safe_attrs]
+        if safe_attrs_value:
+            str_types_safe_attrs = [isinstance(attr, str_types) for attr in safe_attrs_value]
 
-            assert all(
-                str_types_safe_attrs
-            ), "safe_attrs must be list\\tuple\\set of strings or unicode"
-        self.safe_attrs: set[str] = set(safe_attrs)
+            if not all(str_types_safe_attrs):
+                raise ValueError("safe_attrs must be list\\tuple\\set of strings or unicode")
+        self.safe_attrs: set[str] = set(safe_attrs_value)
 
         # Next, load our local data file into memory (browsers.json)
         self.data_browsers = load()
 
     # This method will return a filtered list of user agents.
     # The request parameter can be used to specify a browser.
-    def _filter_useragents(
-        self, request: Union[str, None] = None
-    ) -> list[BrowserUserAgentData]:
+    def _filter_useragents(self, request: Optional[str] = None) -> list[BrowserUserAgentData]:
         # filter based on browser, os, platform and version.
         filtered_useragents = list(
             filter(
