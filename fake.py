@@ -1,6 +1,7 @@
 ﻿import random
 import warnings
-from typing import Any, Union
+from collections.abc import Iterable
+from typing import Any, Optional, Union
 
 from utils import BrowserUserAgentData, load, str_types
 
@@ -20,14 +21,69 @@ class SimpleLogger:
 logger = SimpleLogger()
 
 
+def _ensure_iterable(value: Optional[Union[str, Iterable[str]]], *, name: str) -> list[str]:
+    """
+    Convert input to a list of strings, handling None, str, and iterables.
+    
+    Args:
+        value: The input value to convert (None, str, or Iterable[str])
+        name: The parameter name for error messages
+    
+    Returns:
+        A new list of strings
+    
+    Raises:
+        TypeError: If value is not None, str, or an iterable
+        ValueError: If the iterable is empty or contains non-string values
+    """
+    if value is None:
+        return []
+    
+    if isinstance(value, str):
+        return [value]
+    
+    # Check if it's iterable (but not a string, which we already handled)
+    try:
+        # Convert to list to create a new mutable copy
+        result = list(value)
+    except TypeError:
+        raise TypeError(f"{name} must be None, str, or an iterable of strings")
+    
+    # Validate all elements are strings
+    if not all(isinstance(item, str) for item in result):
+        raise ValueError(f"{name} must contain only string values")
+    
+    return result
+
+
+def _ensure_float(value: Union[int, float], *, name: str) -> float:
+    """
+    Convert input to float, accepting int or float.
+    
+    Args:
+        value: The input value to convert (int or float)
+        name: The parameter name for error messages
+    
+    Returns:
+        The value as a float
+    
+    Raises:
+        TypeError: If value is not int or float
+    """
+    if not isinstance(value, (int, float)):
+        raise TypeError(f"{name} must be int or float")
+    
+    return float(value)
+
+
 class FakeUserAgent:
     def __init__(  # noqa: PLR0913
         self,
-        browsers: Union[list[str], str] = ["chrome", "edge", "firefox", "safari"],
-        os: Union[list[str], str] = ["windows", "macos", "linux", "android", "ios"],
+        browsers: Optional[Iterable[str]] = None,
+        os: Optional[Iterable[str]] = None,
         min_version: float = 0.0,
         min_percentage: float = 0.0,
-        platforms: Union[list[str], str] = ["pc", "mobile", "tablet"],
+        platforms: Optional[Iterable[str]] = None,
         fallback: str = (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
             "AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -35,55 +91,56 @@ class FakeUserAgent:
         ),
         safe_attrs: Union[tuple[str], list[str], set[str]] = tuple(),
     ):
-        # Check inputs
-        assert isinstance(browsers, (list, str)), "browsers must be list or string"
-        if isinstance(browsers, str):
-            browsers = [browsers]
-        self.browsers = browsers
+        # Validate and convert browsers parameter
+        if browsers is None:
+            self.browsers = ["chrome", "edge", "firefox", "safari"]
+        else:
+            self.browsers = _ensure_iterable(browsers, name="browsers")
+            if not self.browsers:
+                raise ValueError("browsers cannot be empty")
 
-        assert isinstance(os, (list, str)), "OS must be list or string"
-        if isinstance(os, str):
-            os = [os]
+        # Validate and convert os parameter
+        if os is None:
+            os_list = ["windows", "macos", "linux", "android", "ios"]
+        else:
+            os_list = _ensure_iterable(os, name="os")
+            if not os_list:
+                raise ValueError("os cannot be empty")
+        
         # OS replacement (windows -> [win10, win7])
         self.os: list[str] = []
-        for os_name in os:
+        for os_name in os_list:
             if os_name in settings.OS_REPLACEMENTS:
                 self.os.extend(settings.OS_REPLACEMENTS[os_name])
             else:
                 self.os.append(os_name)
 
-        assert isinstance(
-            min_percentage, (float, int)
-        ), "Minimum usage percentage must be float or int"
-        if isinstance(min_percentage, int):
-            min_percentage = float(min_percentage)
-        self.min_percentage = min_percentage
+        # Validate and convert min_percentage
+        self.min_percentage = _ensure_float(min_percentage, name="min_percentage")
 
-        assert isinstance(
-            min_version, (float, int)
-        ), "Minimum version must be float or int"
-        if isinstance(min_version, int):
-            min_version = float(min_version)
-        self.min_version = min_version
+        # Validate and convert min_version
+        self.min_version = _ensure_float(min_version, name="min_version")
 
-        assert isinstance(platforms, (list, str)), "platforms must be list or string"
-        if isinstance(platforms, str):
-            platforms = [platforms]
-        self.platforms: list[str] = platforms
+        # Validate and convert platforms parameter
+        if platforms is None:
+            self.platforms = ["pc", "mobile", "tablet"]
+        else:
+            self.platforms = _ensure_iterable(platforms, name="platforms")
+            if not self.platforms:
+                raise ValueError("platforms cannot be empty")
 
-        assert isinstance(fallback, str), "fallback must be string"
+        # Validate fallback
+        if not isinstance(fallback, str):
+            raise TypeError("fallback must be string")
         self.fallback = fallback
 
-        assert isinstance(
-            safe_attrs, (list, set, tuple)
-        ), "safe_attrs must be list\\tuple\\set of strings or unicode"
+        # Validate safe_attrs
+        if not isinstance(safe_attrs, (list, set, tuple)):
+            raise TypeError("safe_attrs must be list, tuple, or set of strings")
 
         if safe_attrs:
-            str_types_safe_attrs = [isinstance(attr, str_types) for attr in safe_attrs]
-
-            assert all(
-                str_types_safe_attrs
-            ), "safe_attrs must be list\\tuple\\set of strings or unicode"
+            if not all(isinstance(attr, str_types) for attr in safe_attrs):
+                raise ValueError("safe_attrs must contain only strings")
         self.safe_attrs: set[str] = set(safe_attrs)
 
         # Next, load our local data file into memory (browsers.json)
